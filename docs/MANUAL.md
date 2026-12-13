@@ -20,6 +20,7 @@ the shop screen. Setting the system up is described in [How to set up](SETUP.md)
 - [Searching a part or program](#searching-a-part-or-program)
 - [On a phone or tablet](#on-a-phone-or-tablet)
 - [E-mail notifications](#e-mail-notifications)
+- [Home Assistant](#home-assistant)
 - [Waiting for a robot or an operator](#waiting-for-a-robot-or-an-operator)
 - [Questions](#questions)
 
@@ -226,6 +227,53 @@ there when the window opens – a machine left in alarm at the end of the day �
 
 Every e-mail says which machine, the program, the tool, what is going on, the current state and since when,
 and has a link to the machine on the dashboard. *Last e-mails* in the settings shows what was sent.
+
+## Home Assistant
+
+The monitor has built-in **Home Assistant MQTT Auto-Discovery**: every active machine and the shop totals appear
+automatically as devices and entities in Home Assistant, so you can build dashboards, shop-floor status lights,
+or mobile alerts without installing any custom integration or HACS add-on.
+
+- **What you need**: an MQTT broker on your network (such as the Mosquitto add-on in Home Assistant) with Home
+  Assistant's standard **MQTT** integration enabled.
+- **Strictly read-only**: the monitor only publishes read-only sensors and binary sensors from its own database.
+  Nothing is ever written to the CNC controls.
+
+### Setting it up
+
+1. Open **⚙ Settings** (top right) and click **⌂ Home Assistant (MQTT)**.
+2. Tick **Home Assistant MQTT on**.
+3. Enter the **Broker host** (e.g. `homeassistant.local` or the broker's IP address) and **Port** (`1883` for
+   plain MQTT, `8883` for TLS). If your broker uses TLS, tick **Use TLS** (and **Allow self-signed TLS cert**
+   if it uses a local self-signed certificate).
+4. Enter **Username** and **Password** if your broker requires login.
+5. *(Optional)* Under **Topics & Home Assistant devices**, adjust the **Base topic** (`cnc_monitoring`),
+   **Discovery prefix** (`homeassistant`), **Publish interval (s)** (default `5`), **Shop device name**
+   (`CNC Shop`), or **Dashboard URL** (adds a direct link to each machine's dashboard page on its Home Assistant
+   device).
+6. Click **Test connection** to verify login and connectivity, then click **Save**. The status bar at the top
+   shows *Connected*, how many machines are published, and the last publish time.
+
+### What appears in Home Assistant
+
+Under **Settings → Devices & services → MQTT**, Home Assistant automatically creates:
+
+- **One Shop hub device** (named *CNC Shop* by default) with shop-wide totals: total machines, running, waiting,
+  in alarm, offline, total parts today, this week's running hours, the weekly record hours, and whether the
+  weekly record has been beaten.
+- **One device per active machine** (linked to the Shop hub) covering:
+  - **Live status & cycle** – State, Mode, Program, Subprogram, Cycle Elapsed, Cycle Progress (%), Cycle ETA,
+    Running, Online, and Waiting (with `waiting_for` attribute).
+  - **Production & utilization (today)** – Parts Today, Completed Cycles Today, Aborted Cycles Today,
+    Utilization Today (%), and Running Hours Today.
+  - **Alarms** – Alarm (on/off), Active Alarms count, and Active Alarm text.
+  - **Tools & tool life** – active Tool, Tool Life Left (parts, when managed by the control), and Tool Life
+    Expired.
+  - **Bambu Lab printer extras** *(only on Bambu Lab printers)* – Nozzle Temperature, Bed Temperature, Print
+    Progress (%), Current Layer, and Total Layers.
+
+Adding, renaming, disabling or removing a machine in **⚙ Settings** updates Home Assistant automatically. If
+Home Assistant restarts, the monitor detects its birth message and republishes every device and state.
 
 ## Waiting for a robot or an operator
 

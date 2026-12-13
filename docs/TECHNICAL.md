@@ -245,6 +245,94 @@ need 30–50 bytes per value; a time series database 1–3 bytes, plus automatic
 only). Note: the Raspberry Pi runs 32-bit because the FANUC FOCAS library only exists as 32-bit for ARM; most
 time series databases need a 64-bit system (e.g. a small x86 PC). See `AI_HANDOVER.md` section 5d.
 
+## Home Assistant (MQTT Auto-Discovery)
+
+Built-in Home Assistant integration via **MQTT Auto-Discovery** — no custom component, HACS add-on, or extra Python package required.
+
+### Architecture
+
+- **`machine_monitor/mqtt_client.py`**: minimal, zero-dependency MQTT 3.1.1 client written with Python's standard library (`socket`, `ssl`, `struct`). Supports TCP and TLS (with optional self-signed certificate bypass for LAN brokers), `CONNECT` with username/password and Last Will & Testament (LWT), human-readable `CONNACK` errors, `PUBLISH` (QoS 0 and QoS 1 with `PUBACK`, retain), `SUBSCRIBE` / `SUBACK`, keepalive `PINGREQ` / `PINGRESP`, incoming packet polling, and clean `DISCONNECT`.
+- **`machine_monitor/home_assistant.py`**: `HomeAssistantPublisher` runs in a background daemon thread and is **strictly read-only** — it only reads from `Store` and never communicates with machine drivers or controls.
+- **Demo mode**: disabled when running `python run.py --demo` (not started; API returns `{"available": false}`).
+- **Publishing & reconnect**: checks every 1 s for immediate changes (state, program, alarm, active alarm text, parts today, waiting) and republishes all states every `publish_interval_s` (1–300 s, default `5`). Reconnects with exponential backoff (2 s to 60 s).
+- **Live machine reconciliation**: adding, renaming, disabling, or removing a machine in Settings triggers `refresh_machines()`, which updates discovery payloads and clears retained discovery and state topics (empty retained payload) for removed or disabled machines.
+
+### Storage & security
+
+- Configuration is stored in **`data/home_assistant.json`** (atomic write, `chmod 0600` on POSIX) — never in `config.toml` or Git (`data/` is gitignored).
+- The stored MQTT password is never returned to the browser (`password` is returned empty alongside `password_set: true/false`; send `clear_password: true` to clear it).
+- Settings keys and defaults: `enabled` (`false`), `host` (`""`), `port` (`1883`), `tls` (`false`), `tls_insecure` (`false`), `username` (`""`), `password` (`""`), `base_topic` (`"cnc_monitoring"`), `discovery_prefix` (`"homeassistant"`), `publish_interval_s` (`5`), `shop_name` (`"CNC Shop"`), `dashboard_url` (`""`).
+
+### MQTT topics
+
+| Topic | Direction | QoS / Retain | Purpose |
+|---|---|---|---|
+| `<base_topic>/status` | publish | QoS 1, retained | Availability & LWT (`online` while connected, `offline` on clean stop or unexpected drop) |
+| `<base_topic>/machine/<id>/state` | publish | QoS 0, retained | Per-machine JSON state payload (`<id>` sanitized to `[A-Za-z0-9_-]`) |
+| `<base_topic>/shop/state` | publish | QoS 0, retained | Shop-wide summary & week record JSON payload |
+| `<discovery_prefix>/<component>/cnc_monitoring/<object_id>/config` | publish | QoS 0, retained | Home Assistant MQTT Discovery config (`<component>` is `sensor` or `binary_sensor`; `<object_id>` is `<id>_<key>` or `shop_<key>`) |
+| `<discovery_prefix>/status` | subscribe | QoS 0 | Listens for Home Assistant's `online` birth message to immediately republish availability, discovery, and state after a HA restart |
+
+### Exposed entities
+
+**Per-machine device** (`cnc_monitoring_<id>`, linked to the Shop hub via `via_device: cnc_monitoring_shop`, state topic `<base_topic>/machine/<id>/state`):
+
+| Category | Key | Component | Name | Device / state class | Unit / payload |
+|---|---|---|---|---|---|
+| Live status & cycle | `state` | `sensor` | State | — | `Running`, `Setup / MDI`, `Warm-up`, `Paused`, `Waiting for operator`, `Waiting for robot`, `Stationary`, `Alarm`, `Offline` |
+| Live status & cycle | `mode` | `sensor` | Mode | — | `AUTO`, `MDI`, `MANUAL`, `UNKNOWN` |
+| Live status & cycle | `program` | `sensor` | Program | — | active/selected main program |
+| Live status & cycle | `subprogram` | `sensor` | Subprogram | — | active sub-program (if different from `program`) |
+| Live status & cycle | `cycle_elapsed` | `sensor` | Cycle Elapsed | `duration` / `measurement` | `s` |
+| Live status & cycle | `cycle_progress` | `sensor` | Cycle Progress | `measurement` | `%` |
+| Live status & cycle | `cycle_eta` | `sensor` | Cycle ETA | `timestamp` | UTC ISO-8601 |
+| Live status & cycle | `running` | `binary_sensor` | Running | `running` | `ON` / `OFF` |
+| Live status & cycle | `online` | `binary_sensor` | Online | `connectivity` | `ON` / `OFF` |
+| Live status & cycle | `waiting` | `binary_sensor` | Waiting | `problem` | `ON` / `OFF` (attribute: `waiting_for`) |
+| Production & utilization (today) | `parts_today` | `sensor` | Parts Today | `total_increasing` | `parts` |
+| Production & utilization (today) | `completed_today` | `sensor` | Completed Cycles Today | `total_increasing` | `cycles` |
+| Production & utilization (today) | `aborted_today` | `sensor` | Aborted Cycles Today | `total_increasing` | `cycles` |
+| Production & utilization (today) | `utilization_today` | `sensor` | Utilization Today | `measurement` | `%` |
+| Production & utilization (today) | `running_hours_today` | `sensor` | Running Hours Today | `duration` / `total_increasing` | `h` |
+| Alarms | `alarm` | `binary_sensor` | Alarm | `problem` | `ON` / `OFF` |
+| Alarms | `alarm_count` | `sensor` | Active Alarms | `measurement` | count |
+| Alarms | `active_alarm` | `sensor` | Active Alarm | — | top active alarm text, or `"None"` |
+| Tools & tool life | `tool` | `sensor` | Tool | — | tool name or `T<n>` (raw slot name on Bambu) |
+| Tools & tool life | `tool_life_left` | `sensor` | Tool Life Left | `measurement` | `parts` (when managed by control) |
+| Tools & tool life | `tool_life_expired` | `binary_sensor` | Tool Life Expired | `problem` | `ON` / `OFF` |
+
+**Bambu Lab extras** (published on the machine device **only** when `control == "bambu"`):
+
+| Key | Component | Name | Device / state class | Unit |
+|---|---|---|---|---|
+| `nozzle_temp` | `sensor` | Nozzle Temperature | `temperature` / `measurement` | `°C` |
+| `bed_temp` | `sensor` | Bed Temperature | `temperature` / `measurement` | `°C` |
+| `print_progress` | `sensor` | Print Progress | `measurement` | `%` |
+| `current_layer` | `sensor` | Current Layer | `measurement` | — |
+| `total_layers` | `sensor` | Total Layers | `measurement` | — |
+
+**Shop hub device** (`cnc_monitoring_shop`, state topic `<base_topic>/shop/state`):
+
+| Key | Component | Name | Device / state class | Unit / payload |
+|---|---|---|---|---|
+| `machines_total` | `sensor` | Machines Total | `measurement` | count |
+| `machines_running` | `sensor` | Machines Running | `measurement` | count |
+| `machines_waiting` | `sensor` | Machines Waiting | `measurement` | count |
+| `machines_alarm` | `sensor` | Machines in Alarm | `measurement` | count |
+| `machines_offline` | `sensor` | Machines Offline | `measurement` | count |
+| `shop_parts_today` | `sensor` | Parts Today | `total_increasing` | `parts` |
+| `week_running_hours` | `sensor` | Week Running Hours | `duration` / `total_increasing` | `h` |
+| `week_record_hours` | `sensor` | Week Record Hours | `duration` | `h` |
+| `week_record_beaten` | `binary_sensor` | Week Record Beaten | — | `ON` / `OFF` |
+
+### Admin Web API
+
+All Home Assistant endpoints require the `X-Admin-Token` header:
+
+- `GET /api/home-assistant` — returns `{available, ...settings, password: "", password_set, status: {connected, last_publish_ts, last_error, published_machines}}`.
+- `POST /api/settings/home-assistant` — validates, saves to `data/home_assistant.json`, wakes the publisher immediately, and returns the updated settings + status.
+- `POST /api/settings/home-assistant-test` — tests TCP/TLS + MQTT `CONNECT` / `CONNACK` / `DISCONNECT` using the submitted (optionally unsaved) values without writing any retained topics.
+
 ## Files
 
 ```
@@ -254,7 +342,10 @@ machine_monitor/engine.py  cycle detection (control-independent)
 machine_monitor/drivers/   siemens_opcua.py, heidenhain_lsv2.py, fanuc_focas.py, simulator.py
 machine_monitor/store.py   SQLite (data/monitor.db)
 machine_monitor/web.py     API + dashboard (static/index.html)
+machine_monitor/mqtt_client.py     zero-dependency stdlib MQTT 3.1.1 client (TCP/TLS)
+machine_monitor/home_assistant.py  Home Assistant MQTT Auto-Discovery publisher (read-only)
 tests/test_engine.py       scenarios: macros, feed hold, M99 loops, aborts, network drops
+tests/test_home_assistant*.py      MQTT client, HA discovery/state publisher & web API tests
 install.bat, demo.bat, start.bat, doctor.bat, setup_pi.bat, deploy.bat    everyday scripts (Windows)
 tools/                     helper scripts: probes, Pi maintenance, repairs (see tools/README.md)
 pi/                        the Raspberry Pi side: install, deploy, rollback, backup, systemd units

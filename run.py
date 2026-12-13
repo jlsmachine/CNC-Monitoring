@@ -47,7 +47,7 @@ class Runtime:
     def __init__(self, cfg_path, cfg, store):
         self.cfg_path, self.cfg, self.store = cfg_path, cfg, store
         self.workers: dict = {}
-        self.plc_jobs = self.transfers = self.settings = None
+        self.plc_jobs = self.transfers = self.settings = self.ha_pub = None
         self.lock = threading.Lock()
 
     def reload(self, mid=None):
@@ -88,6 +88,8 @@ class Runtime:
                 self.transfers.set_machines([{**defaults, **m} for m in active])
             if self.plc_jobs is not None:
                 self.plc_jobs.set_machines(active)
+            if self.ha_pub is not None:
+                self.ha_pub.refresh_machines()
 
 
 def _card_list(m):
@@ -737,22 +739,28 @@ def main():
     threading.Thread(target=daily_summary, daemon=True, name="daily-summary").start()
 
     host, port = server.get("host", "0.0.0.0"), int(server.get("port", 8080))
+    from machine_monitor import __version__
     from machine_monitor.plc_fetch import PlcJobs
     from machine_monitor.transfer import TransferService
     from machine_monitor.admin import Admin
     from machine_monitor.settings import SettingsService
+    from machine_monitor.notify import Notifier
+    from machine_monitor.home_assistant import HomeAssistantPublisher
     active = [m for m in cfg.get("machine", []) if m.get("enabled", True)]
     rt.plc_jobs = PlcJobs(active, os.path.join(HERE, "data"))
     rt.transfers = TransferService([{**defaults, **m} for m in active], store, os.path.join(HERE, "data"),
                                    cfg.get("transfer", {}))
     rt.settings = SettingsService(cfg_path, os.path.join(HERE, "data"), Admin(os.path.join(HERE, "data")),
                                   rt.reload)
-    from machine_monitor.notify import Notifier
     notifier = None
+    ha_pub = None
     if not args.demo:
-        notifier = Notifier(store, os.path.join(HERE, "data"), active=lambda: list(rt.workers)).start()
+        notifier = Notifier(store, data_dir, active=lambda: list(rt.workers)).start()
+        ha_pub = HomeAssistantPublisher(store, data_dir, active=lambda: list(rt.workers), version=__version__)
+        rt.ha_pub = ha_pub
+        ha_pub.start()
     srv = serve(store, host, port, rt.plc_jobs, rt.transfers, server.get("source_url"), rt.settings, defaults,
-                notifier)
+                notifier, ha_pub=ha_pub)
     logging.info("dashboard on http://%s:%d  (%d machines)", "localhost" if host == "0.0.0.0" else host, port,
                  len(workers))
     try:
@@ -761,6 +769,11 @@ def main():
         pass
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)     # a second stop signal ends it the hard way
+        if ha_pub is not None:
+            try:
+                ha_pub.stop()
+            except Exception as e:
+                logging.warning("home assistant publisher stop failed: %s", e)
         ws = list(rt.workers.values())
         for w in ws:
             w.stop_evt.set()

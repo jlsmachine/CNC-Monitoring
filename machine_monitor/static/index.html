@@ -273,6 +273,11 @@ main { padding: 20px 24px 40px; display: grid; grid-template-columns: minmax(0, 
 #setDlg .ndays { display: flex; flex-wrap: wrap; gap: 4px 12px; } #setDlg .ndays label { display: inline-flex; gap: 4px; align-items: center; }
 #setDlg .ntimes { margin-top: 6px; display: flex; gap: 8px; align-items: center; } #setDlg .ntimes input { width: auto; }
 #setDlg details.sadv { margin-top: 12px; } #setDlg details.sadv summary { cursor: pointer; color: var(--text2); margin-bottom: 8px; }
+#setDlg [hidden] { display: none !important; }
+#setDlg .ha-stat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg); margin: 0 0 12px; font-size: 13px; }
+#setDlg .ha-stat .ha-meta { color: var(--text2); font-size: 12px; }
+#setDlg .ha-stat .ha-err { flex: 1 1 100%; color: var(--alarm); font-size: 12px; }
 #setDlg pre { background: var(--bg); border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; font-size: 12px;
   white-space: pre-wrap; margin: 10px 0 0; }
 #setDlg table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -2086,7 +2091,8 @@ function showList() {
       <td class="r"><button type="button" class="btn sec" data-edit="${i}">Edit</button></td></tr>`).join("") ||
       `<tr><td colspan="6" class="hint">No machines yet.</td></tr>`}</tbody></table>
     <div class="sbar"><button type="button" class="btn" id="sAdd">+ Add machine</button>
-      <button type="button" class="btn sec" id="sNotify">✉ E-mail notifications</button><span class="spacer"></span>
+      <button type="button" class="btn sec" id="sNotify">✉ E-mail notifications</button>
+      <button type="button" class="btn sec" id="sHa">⌂ Home Assistant (MQTT)</button><span class="spacer"></span>
       <button type="button" class="btn sec" id="sLogout">Log out</button></div>`;
   setBody.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => showEdit(ms[+b.dataset.edit]));
   $("#sAdd").onclick = () => {
@@ -2094,6 +2100,7 @@ function showList() {
     showEdit({ id: "m" + n, control: "fanuc", values: {}, wait: [], other: [], isNew: true });
   };
   $("#sNotify").onclick = () => showNotify();
+  $("#sHa").onclick = () => showHomeAssistant();
   $("#sLogout").onclick = async () => { try { await sapi("api/admin/logout", {}); } catch (e) {} SET.token = ""; sessionStorage.removeItem("mmAdmin"); $("#setDlg").close(); };
 }
 // ---- e-mail notifications (data/notify.json on the monitor)
@@ -2175,6 +2182,152 @@ async function showNotify() {
       setMsg(r.result === "sent" ? `Test e-mail sent via ${r.host} - check the inbox (and spam).` : `Not sent: ${r.result}`, r.result === "sent" ? "ok" : "err");
       refreshLog();
     } catch (e) { setMsg(e.message, "err"); }
+  };
+}
+// ---- Home Assistant MQTT Auto-Discovery (data/home_assistant.json on the monitor)
+function haStatusHtml(d) {
+  const st = d.status || {};
+  const badge = !d.enabled
+    ? `<span class="chip" style="--c:var(--offline)"><i class="dot"></i>Disabled</span>`
+    : st.connected
+      ? `<span class="chip" style="--c:var(--running)"><i class="dot"></i>Connected</span>`
+      : `<span class="chip" style="--c:var(--alarm)"><i class="dot"></i>Disconnected</span>`;
+  const n = Number(st.published_machines || 0);
+  const meta = !d.enabled
+    ? "MQTT publishing is disabled."
+    : `${n} machine${n === 1 ? "" : "s"} published · ${st.last_publish_ts ? "last publish " + fmtTime(st.last_publish_ts) : "no publish yet"}`;
+  return `${badge}<span class="ha-meta">${esc(meta)}</span><span class="spacer"></span>
+    <button type="button" class="xib" id="haRefresh" title="Refresh status" aria-label="Refresh status">↻</button>
+    ${st.last_error ? `<div class="ha-err">${esc(st.last_error)}</div>` : ""}`;
+}
+async function showHomeAssistant(initialData) {
+  $("#setTitle").textContent = "Home Assistant (MQTT)";
+  let d = initialData;
+  if (!d) {
+    setBody.innerHTML = `<p class="hint">Reading …</p>`;
+    try { d = await sapi("api/home-assistant"); }
+    catch (e) {
+      if (e.login) return showLogin();
+      setBody.innerHTML = `<p class="smsg err">${esc(e.message)}</p>
+        <div class="sbar"><span class="spacer"></span><button type="button" class="btn sec" id="haBack">‹ Machines</button></div>`;
+      $("#haBack").onclick = () => showList();
+      return;
+    }
+  }
+  if (!d.available) {
+    setBody.innerHTML = `<p class="hint">Home Assistant (MQTT) is not available on this monitor.</p>
+      <div class="sbar"><span class="spacer"></span><button type="button" class="btn sec" id="haBack">‹ Machines</button></div>`;
+    $("#haBack").onclick = () => showList();
+    return;
+  }
+  const txt = (k, lbl, ph, help, extra) =>
+    `<label for="ha_${k}">${lbl}</label><div><input type="text" id="ha_${k}" value="${esc(d[k] ?? "")}" placeholder="${esc(ph || "")}"${extra || ""}>${help ? `<div class="shelp">${help}</div>` : ""}</div>`;
+  const num = (k, lbl, min, max, help) =>
+    `<label for="ha_${k}">${lbl}</label><div><input type="number" min="${min}"${max ? ` max="${max}"` : ""} id="ha_${k}" value="${esc(d[k] ?? "")}">${help ? `<div class="shelp">${help}</div>` : ""}</div>`;
+  const chk = (k, lbl, help) =>
+    `<label for="ha_${k}">${lbl}</label><div><div class="chk"><input type="checkbox" id="ha_${k}" ${d[k] ? "checked" : ""}></div>${help ? `<div class="shelp">${help}</div>` : ""}</div>`;
+  setBody.innerHTML = `
+    <p class="hint" style="margin:0 0 10px">Strictly read-only: publishes machine and shop sensors and binary sensors to Home Assistant via MQTT Auto-Discovery. Nothing is ever written to the CNC controls.</p>
+    <div class="ha-stat" id="haStat">${haStatusHtml(d)}</div>
+    <div class="sgrid">
+      ${chk("enabled", "Home Assistant MQTT on", "Publish live machine state, active program, tool, alarms, and daily KPIs to your MQTT broker.")}
+      ${txt("host", "Broker host", "homeassistant.local or 192.168.1.10", "IP address or hostname of the MQTT broker (e.g. Mosquitto).")}
+      ${num("port", "Port", 1, 65535, "Default 1883 for plain MQTT, 8883 for TLS.")}
+      ${chk("tls", "Use TLS", "Encrypt the MQTT connection with TLS (usually port 8883).")}
+      <label for="ha_tls_insecure" id="ha_tls_insecure_lbl">Allow self-signed TLS cert</label>
+      <div id="ha_tls_insecure_row"><div class="chk"><input type="checkbox" id="ha_tls_insecure" ${d.tls_insecure ? "checked" : ""}></div>
+        <div class="shelp">Skip TLS certificate verification for local brokers with a self-signed certificate.</div></div>
+      ${txt("username", "Username", "", "Optional MQTT broker username.", ' autocomplete="off"')}
+      <label for="ha_password">Password</label><div><input type="password" id="ha_password" autocomplete="new-password" placeholder="${d.password_set ? "(saved)" : ""}">
+        ${d.password_set ? `<label class="shelp"><input type="checkbox" id="ha_clear_password"> remove the stored password</label>` : ""}</div>
+    </div>
+    <div class="ssec">Topics &amp; Home Assistant devices</div>
+    <div class="sgrid">
+      ${txt("base_topic", "Base topic", "cnc_monitoring", "Root MQTT topic for state and availability messages.")}
+      ${txt("discovery_prefix", "Discovery prefix", "homeassistant", "Home Assistant MQTT discovery prefix (default: homeassistant).")}
+      ${num("publish_interval_s", "Publish interval (s)", 1, 300, "How often machine states and KPIs are published (1–300 s, default: 5 s).")}
+      ${txt("shop_name", "Shop device name", "CNC Shop", "Name of the shop-wide summary device in Home Assistant.")}
+      ${txt("dashboard_url", "Dashboard URL", location.origin, "Optional link shown on Home Assistant devices to open this dashboard.")}
+    </div>
+    <div class="sbar"><button type="button" class="btn" id="haSave">Save</button>
+      <button type="button" class="btn sec" id="haTest">Test connection</button><span class="spacer"></span>
+      <button type="button" class="btn sec" id="haBack">‹ Machines</button></div>`;
+  const syncTls = () => {
+    const on = $("#ha_tls").checked;
+    $("#ha_tls_insecure").disabled = !on;
+    $("#ha_tls_insecure_lbl").hidden = !on;
+    $("#ha_tls_insecure_row").hidden = !on;
+  };
+  $("#ha_tls").onchange = syncTls;
+  syncTls();
+  if ($("#ha_clear_password")) {
+    $("#ha_password").oninput = () => { if ($("#ha_password").value) $("#ha_clear_password").checked = false; };
+    $("#ha_clear_password").onchange = () => { if ($("#ha_clear_password").checked) $("#ha_password").value = ""; };
+  }
+  const bindRefresh = () => {
+    const btn = $("#haRefresh");
+    if (!btn) return;
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const cur = await sapi("api/home-assistant");
+        if ($("#haStat")) { $("#haStat").innerHTML = haStatusHtml(cur); bindRefresh(); }
+      } catch (e) { if (e.login) showLogin(); }
+      finally { if (btn) btn.disabled = false; }
+    };
+  };
+  bindRefresh();
+  const read = () => {
+    const rawPort = $("#ha_port").value.trim();
+    const rawInt = $("#ha_publish_interval_s").value.trim();
+    const o = {
+      enabled: $("#ha_enabled").checked,
+      host: $("#ha_host").value.trim(),
+      port: rawPort === "" ? 1883 : Number(rawPort),
+      tls: $("#ha_tls").checked,
+      tls_insecure: $("#ha_tls_insecure").checked,
+      username: $("#ha_username").value,
+      base_topic: $("#ha_base_topic").value.trim(),
+      discovery_prefix: $("#ha_discovery_prefix").value.trim(),
+      publish_interval_s: rawInt === "" ? 5 : Number(rawInt),
+      shop_name: $("#ha_shop_name").value.trim(),
+      dashboard_url: $("#ha_dashboard_url").value.trim(),
+    };
+    const pw = $("#ha_password").value;
+    if (pw) o.password = pw;
+    if ($("#ha_clear_password")?.checked) o.clear_password = true;
+    return o;
+  };
+  $("#haBack").onclick = () => showList();
+  $("#haSave").onclick = async () => {
+    const b = $("#haSave"); b.disabled = true;
+    try {
+      const saved = await sapi("api/settings/home-assistant", read());
+      await showHomeAssistant(saved);
+      setMsg("Saved.", "ok");
+      setTimeout(async () => {
+        if (!$("#setDlg").open || !$("#haStat")) return;
+        try {
+          const cur = await sapi("api/home-assistant");
+          if ($("#haStat")) { $("#haStat").innerHTML = haStatusHtml(cur); bindRefresh(); }
+        } catch (e) {}
+      }, 1500);
+    } catch (e) {
+      if (e.login) return showLogin();
+      setMsg(e.message, "err");
+      b.disabled = false;
+    }
+  };
+  $("#haTest").onclick = async () => {
+    const b = $("#haTest"); b.disabled = true;
+    setMsg("Testing MQTT connection …");
+    try {
+      const r = await sapi("api/settings/home-assistant-test", read());
+      setMsg(r.detail || "Connection works.", "ok");
+    } catch (e) {
+      if (e.login) return showLogin();
+      setMsg(e.message, "err");
+    } finally { b.disabled = false; }
   };
 }
 function fieldHtml(f, m) {

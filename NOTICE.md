@@ -33,9 +33,12 @@ no code from FANUC. Check that this use fits your own FOCAS license before using
 | asyncua (FreeOpcUa / opcua-asyncio) | Siemens SINUMERIK, OPC UA | LGPL-3.0-or-later |
 | pyLSV2 | HEIDENHAIN TNC, LSV2 | see the package |
 
-Check the current license of each package before you redistribute them.
+Check the current license of each package before you redistribute them. Built-in integrations such as Home
+Assistant MQTT Auto-Discovery and Bambu Lab use only the Python standard library (under this project's
+Apache-2.0 license) and add no third-party dependencies.
 
 ## Trademarks
 
-FANUC, FOCAS, SINUMERIK, Siemens, HEIDENHAIN, TNC, DN Solutions and other names are trademarks of their
-owners. They are used only to describe compatibility. This project is not affiliated with or endorsed by them.
+FANUC, FOCAS, SINUMERIK, Siemens, HEIDENHAIN, TNC, DN Solutions, Bambu Lab and other names are trademarks of
+their respective owners. Home Assistant is a trademark of the Open Home Foundation. All trademarks are used
+only to describe compatibility. This project is not affiliated with or endorsed by any of their owners.

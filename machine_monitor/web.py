@@ -39,7 +39,7 @@ def cached(key, fn, span: float):
 
 
 def make_handler(store: Store, plc_jobs=None, transfers=None, about=None, settings=None, defaults=None,
-                 notifier=None):
+                 notifier=None, ha_pub=None):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -122,6 +122,11 @@ def make_handler(store: Store, plc_jobs=None, transfers=None, about=None, settin
                     if notifier is None:
                         return self._json({"available": False})
                     return self._json({"available": True, **notifier.settings()})
+                if u.path == "/api/home-assistant":
+                    self._admin()
+                    if ha_pub is None:
+                        return self._json({"available": False})
+                    return self._json({"available": True, **ha_pub.settings()})
                 if u.path == "/api/alarms":
                     if not mid:
                         return self._send(400, b'{"error": "machine required"}', "application/json")
@@ -182,6 +187,15 @@ def make_handler(store: Store, plc_jobs=None, transfers=None, about=None, settin
                 if path.endswith("-test"):
                     return self._json(notifier.test(body))
                 return self._json(notifier.save(body))
+            if path in ("/api/settings/home-assistant", "/api/settings/home-assistant-test"):
+                if ha_pub is None:
+                    return self._send(503, json.dumps({"error": "Home Assistant integration is not available"}).encode(),
+                                      "application/json")
+                if not isinstance(body, dict):
+                    raise ValueError("expected a JSON object")
+                if path.endswith("-test"):
+                    return self._json(ha_pub.test(body))
+                return self._json({"available": True, **ha_pub.save(body)})
             return self._send(404, b"not found", "text/plain")
 
         # ---------------------------------------------------------------- program transfer
@@ -286,10 +300,10 @@ def make_handler(store: Store, plc_jobs=None, transfers=None, about=None, settin
 
 
 def serve(store: Store, host: str, port: int, plc_jobs=None, transfers=None, source_url=None,
-          settings=None, defaults=None, notifier=None) -> ThreadingHTTPServer:
+          settings=None, defaults=None, notifier=None, ha_pub=None) -> ThreadingHTTPServer:
     from . import __version__, LICENSE, SOURCE_URL
     about = {"version": __version__, "license": LICENSE, "source_url": source_url or SOURCE_URL}
     srv = ThreadingHTTPServer((host, port), make_handler(store, plc_jobs, transfers, about, settings, defaults,
-                                                            notifier))
+                                                            notifier, ha_pub))
     srv.daemon_threads = True
     return srv

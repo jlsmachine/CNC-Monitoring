@@ -77,7 +77,9 @@ add a test with the observed pattern first.
 | `machine_monitor/engine.py` | cycle/state detection (see 2) |
 | `machine_monitor/collector.py` | one thread per machine: driver -> engine -> store, reconnect with backoff |
 | `machine_monitor/store.py` | SQLite: `machines`, `state_segments`, `cycles` (auto-migrates new columns). Live status in memory, persisted once a minute (SD card friendly) |
-| `machine_monitor/web.py` | HTTP server + JSON API (`/api/overview`, `/timeline`, `/cycles`, `/programs`, `/search`, `/cycles.csv`) |
+| `machine_monitor/web.py` | HTTP server + JSON API (`/api/overview`, `/timeline`, `/cycles`, `/programs`, `/search`, `/cycles.csv`, admin settings, notify, Home Assistant) |
+| `machine_monitor/mqtt_client.py` | zero-dependency stdlib MQTT 3.1.1 client over TCP/TLS (`CONNECT`, LWT, QoS 0/1 `PUBLISH` + `PUBACK`, `SUBSCRIBE`/`SUBACK`, keepalive `PINGREQ`/`PINGRESP`, `DISCONNECT`) |
+| `machine_monitor/home_assistant.py` | read-only Home Assistant MQTT Auto-Discovery publisher (Shop hub + per-machine devices, settings in `data/home_assistant.json`) |
 | `machine_monitor/static/index.html` | the whole dashboard: vanilla JS + SVG, no external libraries |
 | `machine_monitor/drivers/*.py` | `siemens_opcua.py`, `heidenhain_lsv2.py`, `fanuc_focas.py` (ctypes), `dmg_mdc.py`, `haas_mdc.py`, `haas_mtconnect.py`, `mtconnect.py`, `bambu_mqtt.py` (stdlib TLS MQTT 3.1.1), `simulator.py` |
 | `config.example.toml` | all options with comments; copy to `config.toml` |
@@ -561,6 +563,40 @@ add a test with the observed pattern first.
   omits the CNC `T` prefix for `bambu`.
 - Tests: `tests/test_bambu.py` (codec, delta/AMS merge, prepare/running/pause/alarm mapping, `CycleEngine`
   integration, fake MQTT broker with QoS 0/1 & PUBACK, Settings secret masking, `--doctor`).
+
+## 5o. Home Assistant MQTT Auto-Discovery (2026-12-13)
+- **Zero-dependency Apache-2.0 stance**: implemented our own minimal MQTT 3.1.1 client in
+  `machine_monitor/mqtt_client.py` using only Python stdlib (`socket`, `ssl`, `struct`) rather than adding
+  `paho-mqtt` (avoids EPL/EDL licensing considerations and keeps zero extra `pip` packages in `requirements.txt`).
+  Supports TCP and TLS (with optional `tls_insecure` for LAN self-signed certs), auth + LWT, human-readable
+  `CONNACK` errors, QoS 0/1 `PUBLISH` (`PUBACK`), `SUBSCRIBE`/`SUBACK`, keepalive `PINGREQ`/`PINGRESP`, and
+  clean `DISCONNECT`.
+- **Strictly read-only boundary**: `HomeAssistantPublisher` (`machine_monitor/home_assistant.py`) only reads
+  from `Store` (`machines()`, `summary()`, `alarms()`, `typical()`, `tool_status()`, `week_record()`) and never
+  imports or talks to machine drivers or controls. Disabled in `--demo` mode (`ha_pub = None`).
+- **Settings & security**: persisted atomically in `data/home_assistant.json` (`0600` on POSIX, never in
+  `config.toml` or Git). Password is masked over the API (`password: ""`, `password_set: bool`, cleared via
+  `clear_password: true`).
+- **Discovery, topics & lifecycle**:
+  - Shop hub device (`cnc_monitoring_shop`, 9 entities on `<base_topic>/shop/state`) + per-machine device
+    (`cnc_monitoring_<id>`, `via_device: cnc_monitoring_shop`, 21 CNC entities + 5 Bambu-only entities when
+    `control == "bambu"`, on `<base_topic>/machine/<id>/state`).
+  - Availability / LWT on `<base_topic>/status` (`online`/`offline`, QoS 1 retained). Subscribes to
+    `<discovery_prefix>/status` (QoS 0) so a Home Assistant restart (`online` birth message) triggers immediate
+    full discovery + state republish.
+  - 1 s change detection (state, program, alarm, active_alarm, parts_today, waiting) + periodic refresh every
+    `publish_interval_s` (1–300 s, default 5 s); exponential backoff 2 s..60 s on broker errors.
+  - Machine add/rename/disable/remove via `Runtime.reload()` calls `ha_pub.refresh_machines()`, reconciling
+    discovery configs and clearing retained discovery/state topics (empty retained payload) for removed or
+    disabled machines.
+- **Web API & UI**: `web.py` exposes admin-protected `GET /api/home-assistant`,
+  `POST /api/settings/home-assistant`, and `POST /api/settings/home-assistant-test` (`X-Admin-Token`).
+  `run.py` starts/stops `HomeAssistantPublisher` alongside `Notifier`. Dashboard Settings (`static/index.html`)
+  adds **⌂ Home Assistant (MQTT)** with live status badge/refresh, connection test, and Save.
+- **Tests**: `tests/test_home_assistant.py` (wire codec, client errors, CNC/Bambu/Shop discovery & all 6 state
+  categories, HA birth republish, machine add/rename/remove, clean offline stop, settings persistence, in-process
+  fake TCP MQTT broker) and `tests/test_home_assistant_web.py` (web API, admin auth, `Runtime.reload()`,
+  end-to-end integration).
 
 ## 5k. Haas support (2026-12-01, prepared - no Haas in the shop, not verified on a real machine)
 - Two routes. NGC: built-in MTConnect agent on port 8082 -> since 2026-12-10 `haas_mtconnect.py` (see 5k2).

@@ -81,9 +81,10 @@ on your server. Off until you switch it on per machine, with a backup of every r
 </td>
 <td valign="top">
 
-**On your phone, and by e-mail**<br>
-The same dashboard on a phone, nothing to install. And an e-mail when a machine stops with an alarm, waits
-too long or goes offline – during the night shift, for example.
+**On your phone, by e-mail and in Home Assistant**<br>
+The same dashboard on a phone, nothing to install. E-mail notifications when a machine stops with an alarm, waits
+too long or goes offline – and built-in [Home Assistant](docs/MANUAL.md#home-assistant) MQTT Auto-Discovery for
+live shop and machine sensors.
 
 <img src="docs/images/phone.png" alt="The dashboard on a phone" width="330">
 
@@ -167,5 +168,6 @@ FANUC's FOCAS2 library is not covered by this license. Only FANUC's Linux librar
 included (unchanged, FANUC allows it to be redistributed); the Windows libraries are not - see `NOTICE.md`,
 which also lists the third-party packages and trademarks.
 
-This project is not affiliated with, endorsed by or supported by FANUC, Siemens, HEIDENHAIN, DN Solutions, Bambu Lab or
-any other machine or control builder. Their names are only used to say which controls it works with.
+This project is not affiliated with, endorsed by or supported by FANUC, Siemens, HEIDENHAIN, DN Solutions, Bambu Lab,
+the Open Home Foundation (Home Assistant) or any other machine, control or software vendor. Their names are only used
+to describe compatibility.
